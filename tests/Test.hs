@@ -81,14 +81,72 @@ typeChecks = do
         (show (sampleBattle, loggedBattle))
     ]
 
+initializationChecks :: IO [Bool]
+initializationChecks = do
+  -- Expected values are independent of the production initialization functions.
+  let expectedWarrior = Character
+        { name = "Wren", classType = Warrior, hp = 30, maxHp = 30
+        , attackPower = 8, defensePower = 3, mana = 0
+        , potions = 2, defending = False
+        }
+      expectedMage = Character
+        { name = "Mira", classType = Mage, hp = 22, maxHp = 22
+        , attackPower = 6, defensePower = 1, mana = 12
+        , potions = 2, defending = False
+        }
+      expectedRogue = Character
+        { name = "Robin", classType = Rogue, hp = 24, maxHp = 24
+        , attackPower = 9, defensePower = 2, mana = 0
+        , potions = 2, defending = False
+        }
+      expectedEnemy = Character
+        { name = "Goblin", classType = Warrior, hp = 30, maxHp = 30
+        , attackPower = 7, defensePower = 2, mana = 0
+        , potions = 1, defending = False
+        }
+      warrior = createCharacter "Wren" Warrior
+      mage = createCharacter "Mira" Mage
+      rogue = createCharacter "Robin" Rogue
+      names = [name (createCharacter "Other name" Warrior),
+               name (createCharacter "  Mira  " Mage),
+               name (createCharacter "" Rogue)]
+      warriorBattle = initialBattle "Wren" Warrior
+      mageBattle = initialBattle "Mira" Mage
+      rogueBattle = initialBattle "Robin" Rogue
+  sequence
+    [ check "Warrior starting attributes"
+        (warrior == expectedWarrior) (show (expectedWarrior, warrior))
+    , check "Mage starting attributes"
+        (mage == expectedMage) (show (expectedMage, mage))
+    , check "Rogue starting attributes"
+        (rogue == expectedRogue) (show (expectedRogue, rogue))
+    , check "supplied names are preserved unchanged"
+        (names == ["Other name", "  Mira  ", ""]) (show names)
+    , check "initial enemy attributes"
+        (initialEnemy == expectedEnemy) (show (expectedEnemy, initialEnemy))
+    , check "Warrior initial battle and empty log"
+        (warriorBattle == BattleState
+          { player = expectedWarrior, enemy = expectedEnemy, combatLog = [] })
+        (show warriorBattle)
+    , check "Mage initial battle and empty log"
+        (mageBattle == BattleState
+          { player = expectedMage, enemy = expectedEnemy, combatLog = [] })
+        (show mageBattle)
+    , check "Rogue initial battle and empty log"
+        (rogueBattle == BattleState
+          { player = expectedRogue, enemy = expectedEnemy, combatLog = [] })
+        (show rogueBattle)
+    ]
+
 main :: IO ()
 main = do
   args <- getArgs
   case args of
     [] -> do
       results <- typeChecks
-      if and results
-        then putStrLn "All 6 shared-type checks passed."
+      initializationResults <- initializationChecks
+      if and (results ++ initializationResults)
+        then putStrLn "All 14 shared-type and initialization checks passed."
         else exitFailure
     ["--self-test-failure"] -> do
       passed <- check "intentional runner failure" False
