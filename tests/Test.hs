@@ -2,7 +2,7 @@ module Main (main) where
 
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import Combat (applyAction, battleOutcome, isAlive)
+import Combat (applyAction, battleOutcome, isAlive, playRound)
 import EnemyAI (chooseEnemyAction)
 import Types
 
@@ -280,6 +280,93 @@ enemyAIChecks = sequence
           [DrinkPotion, DrinkPotion, Attack, Attack])
       ]
 
+roundChecks :: IO [Bool]
+roundChecks = do
+  let startingBattle = initialBattle "Ada" Warrior
+      ada = player startingBattle
+      goblin = enemy startingBattle
+      playerAttackMessage = "Ada attacks Goblin for 6 damage."
+      enemyAttackMessage = "Goblin attacks Ada for 4 damage."
+      enemyHealMessage = "Goblin drinks a potion and restores 10 HP."
+      normalRound = startingBattle
+        { player = ada { hp = 26 }
+        , enemy = goblin { hp = 24 }
+        , combatLog = [playerAttackMessage, enemyAttackMessage]
+        }
+      previousMessages = ["Earlier player action", "Earlier enemy action"]
+      loggedBattle = startingBattle { combatLog = previousMessages }
+      expectedLoggedRound = normalRound
+        { combatLog = previousMessages ++ combatLog normalRound }
+      rejectedSpell = playRound CastSpell loggedBattle
+      rejectedPotion = playRound DrinkPotion loggedBattle
+      retryRound = playRound Attack loggedBattle
+      winningRound = startingBattle
+        { enemy = goblin { hp = 0 }, combatLog = [playerAttackMessage] }
+      losingRound = normalRound { player = ada { hp = 0 } }
+      completedBattles =
+        [ winningRound
+        , losingRound
+        , startingBattle { player = ada { hp = 0 }, enemy = goblin { hp = 0 } }
+        , startingBattle { enemy = goblin { hp = -1 } }
+        ]
+      enemyNearThreshold = startingBattle { enemy = goblin { hp = 16 } }
+      enemyHealingRound = startingBattle
+        { enemy = goblin { hp = 20, potions = 0 }
+        , combatLog = [playerAttackMessage, enemyHealMessage]
+        }
+      enemyOutOfPotions = startingBattle { enemy = goblin { hp = 16, potions = 0 } }
+      enemyAttackRound = normalRound { enemy = goblin { hp = 10, potions = 0 } }
+      defenseConsumed = startingBattle
+        { player = ada { hp = 28, defending = False }
+        , combatLog = ["Ada defends.", "Goblin attacks Ada for 2 damage."]
+        }
+      defensePersisted = enemyHealingRound
+        { player = ada { defending = True }
+        , combatLog = ["Ada defends.", enemyHealMessage]
+        }
+      playerHealingRound = startingBattle
+        { player = ada { hp = 18, potions = 1 }
+        , combatLog = ["Ada drinks a potion and restores 10 HP.", enemyAttackMessage]
+        }
+  sequence
+    [ checkRound "normal round applies player then enemy"
+        (playRound Attack startingBattle) normalRound Nothing
+    , check "round preserves existing log entries and original state"
+        (retryRound == Right expectedLoggedRound
+          && loggedBattle == BattleState ada goblin previousMessages)
+        (show (loggedBattle, expectedLoggedRound, retryRound))
+    , check "rejected player actions return no successor and allow a retry"
+        (rejectedSpell == Left "Only a Mage can cast a spell."
+          && rejectedPotion == Left "HP is already at maximum."
+          && retryRound == Right expectedLoggedRound)
+        (show (rejectedSpell, rejectedPotion, retryRound))
+    , checkRound "player victory skips the enemy turn"
+        (playRound Attack (startingBattle { enemy = goblin { hp = 6 } }))
+        winningRound (Just Victory)
+    , checkRound "enemy attack can end the round in defeat"
+        (playRound Attack (startingBattle { player = ada { hp = 3 } }))
+        losingRound (Just Defeat)
+    , let results = map (playRound CastSpell) completedBattles
+      in check "completed battles reject actions before validation"
+           (all (== Left "Combat has already ended.") results) (show results)
+    , checkRound "enemy heals after player damage reaches the threshold"
+        (playRound Attack enemyNearThreshold) enemyHealingRound Nothing
+    , checkRound "enemy attacks at low HP when out of potions"
+        (playRound Attack enemyOutOfPotions) enemyAttackRound Nothing
+    , checkRound "enemy damage consumes player defense"
+        (playRound Defend startingBattle) defenseConsumed Nothing
+    , checkRound "player defense persists when the enemy heals"
+        (playRound Defend (startingBattle { enemy = goblin { hp = 10 } }))
+        defensePersisted Nothing
+    , checkRound "player potion takes effect before the enemy attack"
+        (playRound DrinkPotion (startingBattle { player = ada { hp = 12 } }))
+        playerHealingRound Nothing
+    ]
+  where
+    checkRound label actual expected outcome =
+      check label (actual == Right expected && fmap battleOutcome actual == Right outcome)
+        (show ((expected, outcome), (actual, fmap battleOutcome actual)))
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -290,8 +377,9 @@ main = do
       evaluationResults <- evaluationChecks
       actions <- actionChecks
       enemyChoices <- enemyAIChecks
-      if and (results ++ initializationResults ++ evaluationResults ++ actions ++ enemyChoices)
-        then putStrLn "All 63 checks passed."
+      rounds <- roundChecks
+      if and (results ++ initializationResults ++ evaluationResults ++ actions ++ enemyChoices ++ rounds)
+        then putStrLn "All 74 checks passed."
         else exitFailure
     ["--self-test-failure"] -> do
       passed <- check "intentional runner failure" False

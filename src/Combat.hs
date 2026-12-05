@@ -2,8 +2,10 @@ module Combat
   ( isAlive
   , applyAction
   , battleOutcome
+  , playRound
   ) where
 
+import EnemyAI (chooseEnemyAction)
 import Types (Action(..), BattleState(..), Character(..), Class(..), Outcome(..))
 
 isAlive :: Character -> Bool
@@ -40,6 +42,30 @@ applyAction DrinkPotion actor target
           updatedActor = actor { hp = healedHp, potions = potions actor - 1 }
       in Right (updatedActor, target, name actor ++ " drinks a potion and restores "
            ++ show restoredHp ++ " HP.")
+
+playRound :: Action -> BattleState -> Either String BattleState
+playRound action battle =
+  case battleOutcome battle of
+    Just _ -> Left "Combat has already ended."
+    Nothing -> do
+      (playerAfterAction, enemyAfterAction, playerMessage) <-
+        applyAction action (player battle) (enemy battle)
+      let afterPlayer = battle
+            { player = playerAfterAction
+            , enemy = enemyAfterAction
+            , combatLog = combatLog battle ++ [playerMessage]
+            }
+      case battleOutcome afterPlayer of
+        Just _ -> Right afterPlayer
+        Nothing -> do
+          (finalEnemy, finalPlayer, enemyMessage) <-
+            applyAction (chooseEnemyAction enemyAfterAction)
+              enemyAfterAction playerAfterAction
+          Right (afterPlayer
+            { player = finalPlayer
+            , enemy = finalEnemy
+            , combatLog = combatLog afterPlayer ++ [enemyMessage]
+            })
 
 -- Share active-defense handling and HP clamping between attack and spell.
 damageTarget :: Int -> Character -> (Character, Int)
