@@ -3,6 +3,7 @@ module Main (main) where
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import Combat (applyAction, battleOutcome, isAlive)
+import EnemyAI (chooseEnemyAction)
 import Types
 
 -- A named check returns its result after reporting any failure details.
@@ -243,6 +244,42 @@ actionChecks = sequence
       ,       ("defend True", applyAction Defend (actor { defending = True }) target, Right (actor, target, "Ada defends."))
       ]
 
+enemyAIChecks :: IO [Bool]
+enemyAIChecks = sequence
+  [ check label (actual == expected) (show (expected, actual))
+  | (label, enemies, expected) <- cases
+  , let actual = map chooseEnemyAction enemies
+  ]
+  where
+    atThreshold = initialEnemy { hp = 10 }
+    aboveThreshold = initialEnemy { hp = 11 }
+    belowThreshold = initialEnemy { hp = 9 }
+    changeOtherAttributes character = character
+      { name = "Different enemy"
+      , classType = Mage
+      , attackPower = 12
+      , defensePower = 4
+      , mana = 8
+      , defending = True
+      }
+    cases =
+      [ ("enemy above healing threshold", [aboveThreshold], [Attack])
+      , ("enemy at healing threshold with one potion", [atThreshold], [DrinkPotion])
+      , ("enemy below healing threshold with one potion", [belowThreshold], [DrinkPotion])
+      , ("enemy below healing threshold with multiple potions",
+          [belowThreshold { potions = 2 }], [DrinkPotion])
+      , ("enemy below healing threshold with no potions",
+          [belowThreshold { potions = 0 }], [Attack])
+      , ("enemy at full HP", [initialEnemy], [Attack])
+      , ("enemy threshold uses maximum HP and integer division",
+          [initialEnemy { hp = 6, maxHp = 20 }, initialEnemy { hp = 7, maxHp = 20 }],
+          [DrinkPotion, Attack])
+      , ("enemy choice ignores unrelated attributes",
+          [atThreshold, changeOtherAttributes atThreshold,
+           aboveThreshold, changeOtherAttributes aboveThreshold],
+          [DrinkPotion, DrinkPotion, Attack, Attack])
+      ]
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -252,8 +289,9 @@ main = do
       initializationResults <- initializationChecks
       evaluationResults <- evaluationChecks
       actions <- actionChecks
-      if and (results ++ initializationResults ++ evaluationResults ++ actions)
-        then putStrLn "All 55 checks passed."
+      enemyChoices <- enemyAIChecks
+      if and (results ++ initializationResults ++ evaluationResults ++ actions ++ enemyChoices)
+        then putStrLn "All 63 checks passed."
         else exitFailure
     ["--self-test-failure"] -> do
       passed <- check "intentional runner failure" False
