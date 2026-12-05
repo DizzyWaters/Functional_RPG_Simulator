@@ -4,6 +4,7 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import Combat (applyAction, battleOutcome, isAlive, playRound)
 import EnemyAI (chooseEnemyAction)
+import Game (parseAction, parseClass)
 import Types
 
 -- A named check returns its result after reporting any failure details.
@@ -500,6 +501,33 @@ integrationChecks = do
     checkResults label actual expected =
       check label (actual == expected) (show (expected, actual))
 
+parsingChecks :: IO [Bool]
+parsingChecks = sequence
+  [ checkResult "canonical class names"
+      (map parseClass ["warrior", "mage", "rogue"])
+      [Just Warrior, Just Mage, Just Rogue]
+  , checkResult "class input is case insensitive"
+      (parseClass "mAgE") (Just Mage)
+  , checkResult "class input ignores surrounding whitespace"
+      (parseClass " \trogue ") (Just Rogue)
+  , let inputs = ["", " \t ", "paladin", "1", "mage extra"]
+    in checkResult "invalid class input is rejected"
+         (map parseClass inputs) (replicate (length inputs) Nothing)
+  , checkResult "canonical action names"
+      (map parseAction ["attack", "defend", "cast spell", "drink potion"])
+      [Just Attack, Just Defend, Just CastSpell, Just DrinkPotion]
+  , checkResult "action input is case insensitive"
+      (parseAction "CaSt SpElL") (Just CastSpell)
+  , checkResult "action input normalizes surrounding and repeated whitespace"
+      (parseAction " \tdrink  \t potion ") (Just DrinkPotion)
+  , let inputs = ["", " \t ", "heal", "1", "castspell", "attack now"]
+    in checkResult "invalid action input is rejected"
+         (map parseAction inputs) (replicate (length inputs) Nothing)
+  ]
+  where
+    checkResult label actual expected =
+      check label (actual == expected) (show (expected, actual))
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -512,9 +540,10 @@ main = do
       enemyChoices <- enemyAIChecks
       rounds <- roundChecks
       integrations <- integrationChecks
+      parsing <- parsingChecks
       if and (results ++ initializationResults ++ evaluationResults
-          ++ actions ++ enemyChoices ++ rounds ++ integrations)
-        then putStrLn "All 84 checks passed."
+          ++ actions ++ enemyChoices ++ rounds ++ integrations ++ parsing)
+        then putStrLn "All 92 checks passed."
         else exitFailure
     ["--self-test-failure"] -> do
       passed <- check "intentional runner failure" False
