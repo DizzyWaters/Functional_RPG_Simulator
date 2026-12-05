@@ -367,6 +367,139 @@ roundChecks = do
       check label (actual == Right expected && fmap battleOutcome actual == Right outcome)
         (show ((expected, outcome), (actual, fmap battleOutcome actual)))
 
+roundHistory :: BattleState -> [Action] -> [Either String BattleState]
+roundHistory initial actions = drop 1 (scanl nextRound (Right initial) actions)
+  where
+    nextRound previous action =
+      case previous of
+        Left reason -> Left reason
+        Right battle -> playRound action battle
+
+integrationChecks :: IO [Bool]
+integrationChecks = do
+  let warriorBattle = initialBattle "Ada" Warrior
+      mageBattle = initialBattle "Ada" Mage
+      warrior = player warriorBattle
+      mage = player mageBattle
+      goblin = enemy warriorBattle
+      warriorAttack = "Ada attacks Goblin for 6 damage."
+      mageAttack = "Ada attacks Goblin for 4 damage."
+      spellCast = "Ada casts a spell on Goblin for 10 damage."
+      goblinHitsWarrior = "Goblin attacks Ada for 4 damage."
+      goblinHitsMage = "Goblin attacks Ada for 6 damage."
+      goblinHeals = "Goblin drinks a potion and restores 10 HP."
+      warriorHeals = "Ada drinks a potion and restores 4 HP."
+      warriorExchange = [warriorAttack, goblinHitsWarrior]
+      mageExchange = [mageAttack, goblinHitsMage]
+      warriorPotionExchange = [warriorHeals, goblinHitsWarrior]
+
+      manaRounds = roundHistory mageBattle [CastSpell, CastSpell, CastSpell]
+      expectedManaRounds = expectedRounds mageBattle
+        [ (mage { hp = 16, mana = 8 }, goblin { hp = 20 }, [spellCast, goblinHitsMage])
+        , (mage { hp = 16, mana = 4 }, goblin { hp = 20, potions = 0 }, [spellCast, goblinHeals])
+        , (mage { hp = 10, mana = 0 }, goblin { hp = 10, potions = 0 }, [spellCast, goblinHitsMage])
+        ]
+      afterSpells = finalRound manaRounds
+      rejectedSpell = afterSpells >>= playRound CastSpell
+      retryRound = afterSpells >>= playRound Attack
+      expectedRetry = mageBattle
+        { player = mage { hp = 4, mana = 0 }
+        , enemy = goblin { hp = 6, potions = 0 }
+        , combatLog = [spellCast, goblinHitsMage, spellCast, goblinHeals,
+                       spellCast, goblinHitsMage, mageAttack, goblinHitsMage]
+        }
+
+      potionRounds = roundHistory warriorBattle [Attack, DrinkPotion, DrinkPotion]
+      expectedPotionRounds = expectedRounds warriorBattle
+        [ (warrior { hp = 26 }, goblin { hp = 24 }, warriorExchange)
+        , (warrior { hp = 26, potions = 1 }, goblin { hp = 24 }, warriorPotionExchange)
+        , (warrior { hp = 26, potions = 0 }, goblin { hp = 24 }, warriorPotionExchange)
+        ]
+      rejectedPotion = finalRound potionRounds >>= playRound DrinkPotion
+
+      -- Seed the healing turn so player defense can survive the first response.
+      defenseStart = warriorBattle { enemy = goblin { hp = 10 } }
+      defenseRounds = roundHistory defenseStart [Defend, Attack, Attack]
+      expectedDefenseRounds = expectedRounds defenseStart
+        [ (warrior { defending = True }, goblin { hp = 20, potions = 0 },
+            ["Ada defends.", goblinHeals])
+        , (warrior { hp = 28 }, goblin { hp = 14, potions = 0 },
+            [warriorAttack, "Goblin attacks Ada for 2 damage."])
+        , (warrior { hp = 24 }, goblin { hp = 8, potions = 0 }, warriorExchange)
+        ]
+
+      victoryActions = replicate 7 Attack
+      victoryRounds = roundHistory warriorBattle victoryActions
+      expectedVictoryRounds = expectedRounds warriorBattle
+        [ (warrior { hp = 26 }, goblin { hp = 24 }, warriorExchange)
+        , (warrior { hp = 22 }, goblin { hp = 18 }, warriorExchange)
+        , (warrior { hp = 18 }, goblin { hp = 12 }, warriorExchange)
+        , (warrior { hp = 18 }, goblin { hp = 16, potions = 0 }, [warriorAttack, goblinHeals])
+        , (warrior { hp = 14 }, goblin { hp = 10, potions = 0 }, warriorExchange)
+        , (warrior { hp = 10 }, goblin { hp = 4, potions = 0 }, warriorExchange)
+        , (warrior { hp = 10 }, goblin { hp = 0, potions = 0 }, [warriorAttack])
+        ]
+      defeatRounds = roundHistory mageBattle (replicate 4 Attack)
+      expectedDefeatRounds = expectedRounds mageBattle
+        [ (mage { hp = 16 }, goblin { hp = 26 }, mageExchange)
+        , (mage { hp = 10 }, goblin { hp = 22 }, mageExchange)
+        , (mage { hp = 4 }, goblin { hp = 18 }, mageExchange)
+        , (mage { hp = 0 }, goblin { hp = 14 }, mageExchange)
+        ]
+      victory = finalRound victoryRounds
+      defeat = finalRound defeatRounds
+      repeatedVictory = roundHistory (initialBattle "Ada" Warrior) victoryActions
+      terminalAttempts = map (>>= playRound Attack) [victory, defeat]
+  sequence
+    [ checkResults "Mage exhausts mana across rounds"
+        (manaRounds, map (fmap battleOutcome) manaRounds, rejectedSpell)
+        (map Right expectedManaRounds, replicate 3 (Right Nothing),
+          Left "Not enough mana to cast a spell.")
+    , checkResults "player exhausts potions across rounds"
+        (potionRounds, map (fmap battleOutcome) potionRounds, rejectedPotion)
+        (map Right expectedPotionRounds, replicate 3 (Right Nothing),
+          Left "No potions remaining.")
+    , checkResults "enemy spends its potion and then attacks at low HP"
+        (take 2 (drop 3 victoryRounds))
+        (map Right (take 2 (drop 3 expectedVictoryRounds)))
+    , checkResults "defense carries across rounds and is consumed once"
+        (defenseRounds, map (fmap battleOutcome) defenseRounds)
+        (map Right expectedDefenseRounds, replicate 3 (Right Nothing))
+    , checkResults "complete encounter ends in victory"
+        (victoryRounds, map (fmap battleOutcome) victoryRounds)
+        (map Right expectedVictoryRounds, replicate 6 (Right Nothing) ++ [Right (Just Victory)])
+    , checkResults "complete encounter ends in defeat"
+        (defeatRounds, map (fmap battleOutcome) defeatRounds)
+        (map Right expectedDefeatRounds, replicate 3 (Right Nothing) ++ [Right (Just Defeat)])
+    , checkResults "a valid retry uses the last successful state"
+        (rejectedSpell, retryRound, fmap battleOutcome retryRound)
+        (Left "Not enough mana to cast a spell.", Right expectedRetry, Right Nothing)
+    , checkResults "combat logs stay chronological across rounds"
+        (map (fmap combatLog) victoryRounds, map (fmap combatLog) defeatRounds)
+        (map (Right . combatLog) expectedVictoryRounds,
+          map (Right . combatLog) expectedDefeatRounds)
+    , checkResults "terminal states reject further actions"
+        (terminalAttempts, fmap (length . combatLog) victory, fmap (length . combatLog) defeat)
+        (replicate 2 (Left "Combat has already ended."), Right 13, Right 8)
+    , checkResults "identical encounters produce identical states"
+        (repeatedVictory, fmap battleOutcome victory,
+          fmap battleOutcome (finalRound repeatedVictory))
+        (victoryRounds, Right (Just Victory), Right (Just Victory))
+    ]
+  where
+    expectedRounds initial rounds = drop 1 (scanl appendExpectedRound initial rounds)
+      where
+        appendExpectedRound battle (expectedPlayer, expectedEnemy, messages) =
+          BattleState expectedPlayer expectedEnemy (combatLog battle ++ messages)
+
+    finalRound rounds =
+      case reverse rounds of
+        result : _ -> result
+        [] -> Left "Test scenario produced no round results."
+
+    checkResults label actual expected =
+      check label (actual == expected) (show (expected, actual))
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -378,8 +511,10 @@ main = do
       actions <- actionChecks
       enemyChoices <- enemyAIChecks
       rounds <- roundChecks
-      if and (results ++ initializationResults ++ evaluationResults ++ actions ++ enemyChoices ++ rounds)
-        then putStrLn "All 74 checks passed."
+      integrations <- integrationChecks
+      if and (results ++ initializationResults ++ evaluationResults
+          ++ actions ++ enemyChoices ++ rounds ++ integrations)
+        then putStrLn "All 84 checks passed."
         else exitFailure
     ["--self-test-failure"] -> do
       passed <- check "intentional runner failure" False
