@@ -1,5 +1,6 @@
-module Main (main) where
+module Main where
 
--- Temporary bootstrap: replace with Game.runGame when Game is implemented.
+import Game (runGame)
+
 main :: IO ()
-main = putStrLn "RPG bootstrap: gameplay not implemented."
+main = runGame
