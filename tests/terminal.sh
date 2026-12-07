@@ -50,8 +50,10 @@ expected_warrior_state() {
 }
 
 expected_mage_state() {
-    printf 'Player Ada (Mage) | HP %s/22 | Potions 2 | Defending no | Mana 12\n' "$1"
-    printf 'Enemy Goblin | HP %s/30 | Potions 1 | Defending no\n' "$2"
+    local player_hp=$1 enemy_hp=$2 player_potions=${3:-2} mana=${4:-12} enemy_potions=${5:-1}
+    printf 'Player Ada (Mage) | HP %s/22 | Potions %s | Defending no | Mana %s\n' \
+        "$player_hp" "$player_potions" "$mana"
+    printf 'Enemy Goblin | HP %s/30 | Potions %s | Defending no\n' "$enemy_hp" "$enemy_potions"
 }
 
 expected_warrior_attack() {
@@ -98,6 +100,62 @@ expected_mage_defeat() {
     expected_mage_round 4 18
     expected_mage_round 0 14
     printf '%s\n' 'Defeat.'
+}
+
+expected_rogue_state() {
+    printf 'Player Ada (Rogue) | HP %s/24 | Potions 2 | Defending no | Mana 0\n' "$1"
+    printf 'Enemy Goblin | HP %s/30 | Potions %s | Defending no\n' "$2" "$3"
+}
+
+expected_rogue_victory() {
+    local attack='Ada attacks Goblin for 7 damage.'
+    local enemy_attack='Goblin attacks Ada for 5 damage.'
+
+    printf '%s\n' "$name_prompt" "$class_prompt"
+    expected_rogue_state 24 30 1
+    printf '%s\n' "$action_prompt" 'Ada defends.' 'Goblin attacks Ada for 2 damage.'
+    expected_rogue_state 22 30 1
+    printf '%s\n' "$action_prompt" "$attack" "$enemy_attack"
+    expected_rogue_state 17 23 1
+    printf '%s\n' "$action_prompt" "$attack" "$enemy_attack"
+    expected_rogue_state 12 16 1
+    printf '%s\n' "$action_prompt" "$attack" 'Goblin drinks a potion and restores 10 HP.'
+    expected_rogue_state 12 19 0
+    printf '%s\n' "$action_prompt" "$attack" "$enemy_attack"
+    expected_rogue_state 7 12 0
+    printf '%s\n' "$action_prompt" "$attack" "$enemy_attack"
+    expected_rogue_state 2 5 0
+    printf '%s\n' "$action_prompt" "$attack"
+    expected_rogue_state 2 0 0
+    printf '%s\n' 'Victory!'
+}
+
+expected_mage_victory() {
+    local spell='Ada casts a spell on Goblin for 10 damage.'
+    local attack='Ada attacks Goblin for 4 damage.'
+    local enemy_attack='Goblin attacks Ada for 6 damage.'
+
+    printf '%s\n' "$name_prompt" "$class_prompt"
+    expected_mage_state 22 30
+    printf '%s\n' "$action_prompt" "$spell" "$enemy_attack"
+    expected_mage_state 16 20 2 8 1
+    printf '%s\n' "$action_prompt" "$spell" 'Goblin drinks a potion and restores 10 HP.'
+    expected_mage_state 16 20 2 4 0
+    printf '%s\n' "$action_prompt" 'Ada drinks a potion and restores 6 HP.' "$enemy_attack"
+    expected_mage_state 16 20 1 4 0
+    printf '%s\n' "$action_prompt" "$spell" "$enemy_attack"
+    expected_mage_state 10 10 1 0 0
+    printf '%s\n' "$action_prompt" 'Not enough mana to cast a spell.'
+    printf '%s\n' "$action_prompt" "$attack" "$enemy_attack"
+    expected_mage_state 4 6 1 0 0
+    printf '%s\n' "$action_prompt" 'Ada drinks a potion and restores 10 HP.' "$enemy_attack"
+    expected_mage_state 8 6 0 0 0
+    printf '%s\n' "$action_prompt" 'No potions remaining.'
+    printf '%s\n' "$action_prompt" "$attack" "$enemy_attack"
+    expected_mage_state 2 2 0 0 0
+    printf '%s\n' "$action_prompt" "$attack"
+    expected_mage_state 2 0 0 0 0
+    printf '%s\n' 'Victory!'
 }
 
 expected_retries() {
@@ -181,4 +239,10 @@ check_session 'EOF during combat' $'Ada\nwarrior\n' \
         expected_warrior_state Ada 30 30 1
         printf '%s\n' "$action_prompt" "$end_of_input")"
 check_prompt_visibility
-printf '%s\n' 'All 7 terminal checks passed.'
+check_session 'Rogue victory with defense' \
+    $'Ada\nrogue\ndefend\nattack\nattack\nattack\nattack\nattack\nattack\nattack\n' \
+    "$(expected_rogue_victory)"
+check_session 'Mage victory after mana and potion exhaustion' \
+    $'Ada\nmage\ncast spell\ncast spell\ndrink potion\ncast spell\ncast spell\nattack\ndrink potion\ndrink potion\nattack\nattack\nattack\n' \
+    "$(expected_mage_victory)"
+printf '%s\n' 'All 9 terminal checks passed.'
