@@ -1,1 +1,21 @@
+# GHC and Make output
 /build/
+*.hi
+*.o
+*.dyn_hi
+*.dyn_o
+*.exe
+/rpg
+/app/Main
+/tests/Test
+
+# Local editor settings and temporary files
+.idea/
+.vscode/
+*.swp
+*~
+*.tmp
+.DS_Store
+
+# Archives
+*.zip
